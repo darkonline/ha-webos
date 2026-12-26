@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install gjs (JavaScript syntax check)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gjs
       - name: Check JavaScript (ES5 for old webOS)
         run: python3 tools/check.py
       - name: Build IPK
