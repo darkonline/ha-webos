@@ -23,8 +23,9 @@
 
 1. На ТВ откройте **Homebrew Channel → Settings → Extra repositories** и добавьте:
    ```
-   https://raw.githubusercontent.com/darkonline/ha-webos/main/repo/apps.json
+   https://darkonline.github.io/ha-webos/apps.json
    ```
+   Запасной адрес, если GitHub Pages недоступен: `https://raw.githubusercontent.com/darkonline/ha-webos/main/repo/apps.json`.
 2. Вернитесь в список приложений и установите **Home Assistant for webOS**. Обновления будут приходить оттуда же.
 
 ### Вручную
@@ -225,7 +226,7 @@ service/             фоновый JS-сервис (Node.js, ES5)
   lib/tv.js          подписки на состояние ТВ, управление, toast/alert
   lib/notifications.js  push-уведомления, действия, команды
   lib/ws.js          WebSocket-клиент без зависимостей
-repo/apps.json       репозиторий для Homebrew Channel
+repo/apps.json       репозиторий для Homebrew Channel (публикуется на GitHub Pages)
 tools/               сборка IPK, проверки, тесты
 ```
 
