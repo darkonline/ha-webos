@@ -13,6 +13,7 @@ var fs = require('fs');
 var path = require('path');
 
 var u = require('./lib/util');
+var mdns = require('./lib/mdns');
 var Store = require('./lib/store');
 var hass = require('./lib/hass');
 var MobileApp = require('./lib/mobileapp');
@@ -26,6 +27,10 @@ var SERVICE_ID = pkg.name;                          // com.hawebos.app.service
 var APP_ID = SERVICE_ID.replace(/\.service$/, '');  // com.hawebos.app
 var VERSION = pkg.version;
 var APP_NAME = 'Home Assistant for webOS';
+
+process.on('uncaughtException', function (e) {
+    log.error('uncaught:', e && e.stack ? e.stack : e);
+});
 
 var service = new Service(SERVICE_ID);
 
@@ -149,7 +154,7 @@ mobileApp.defineSensor({
 
 function unavailableIfDenied(source, state) {
     var s = tv.state.sources[source];
-    if (state === null || state === undefined) return (s === 'denied' || s === 'error') ? 'unavailable' : null;
+    if (state === null || state === undefined) return (s === 'denied' || s === 'error' || s === 'unsupported') ? 'unavailable' : null;
     return state;
 }
 
@@ -163,7 +168,7 @@ function updateSensors(which) {
                 processing: st.power.processing,
                 power_on_reason: st.power.reason
             } : {});
-            mobileApp.setSensor('tv_screen', ps === 'on', {});
+            mobileApp.setSensor('tv_screen', ps === 'unavailable' ? 'unavailable' : ps === 'on', {});
         }
     }
     if (!which || which === 'app') {
@@ -412,6 +417,7 @@ function statusPayload() {
         authType: auth ? auth.type : null,
         connection: conn.state,
         haVersion: conn.haVersion,
+        connectUrl: localAddressUrl(store.get('server')),
         lastError: authError || conn.lastError || null,
         authError: authError,
         registered: !!reg,
@@ -426,8 +432,9 @@ function statusPayload() {
         sensors: mobileApp.sensorList(),
         lastSensorUpdate: mobileApp.lastSensorUpdate || null,
         storage: { dir: store.dir, persistent: store.persistent },
-        elevated: typeof process.getuid === 'function' && process.getuid() === 0,
+        elevated: isRoot(),
         autostartInstalled: autostartInstalled(),
+        canElevate: canElevate(),
         nodeVersion: process.version
     };
 }
@@ -541,12 +548,18 @@ register('setConfig', function (message, p) {
 
 /* Step 1 of setup: check the server and list login providers. */
 register('discover', function (message, p) {
-    var server = u.normalizeServer(p.server);
-    if (!server) { fail(message, new Error('Enter the server address')); return; }
-    hass.getProviders(server, !!p.insecure, function (err, providers) {
-        if (err) { fail(message, err, { server: server }); return; }
-        ok(message, { server: server, providers: providers });
-    });
+    var list = u.serverCandidates(p.server);
+    if (!list.length) { fail(message, new Error('Enter the server address')); return; }
+    var firstErr = null;
+    (function next(i) {
+        if (i >= list.length) { fail(message, firstErr, { server: list[0] }); return; }
+        hass.getProviders(list[i], !!p.insecure, function (err, providers) {
+            if (!err) { ok(message, { server: list[i], providers: providers }); return; }
+            log.info('discover', list[i], 'failed:', err.message);
+            if (!firstErr) firstErr = err;
+            next(i + 1);
+        });
+    })(0);
 });
 
 register('loginStart', function (message, p) {
@@ -603,6 +616,12 @@ register('logout', function (message) {
     ok(message);
 });
 
+function localAddressUrl(server) {
+    var m = /^(https?:\/\/)([^\/:]+)(.*)$/i.exec(server || '');
+    var ip = m && mdns.cached(m[2]);
+    return ip ? m[1] + ip + m[3] : server;
+}
+
 /* The UI talks to HA's WebSocket API directly with this token. */
 register('getAccessToken', function (message, p) {
     if (!isConfigured()) { fail(message, new Error('Not logged in')); return; }
@@ -610,6 +629,9 @@ register('getAccessToken', function (message, p) {
         if (err) { fail(message, err); return; }
         ok(message, {
             server: store.get('server'),
+            // Browsers on webOS cannot resolve *.local either: hand the UI
+            // the address mDNS found.
+            connectUrl: localAddressUrl(store.get('server')),
             accessToken: token,
             expiresAt: auth.type === 'oauth' ? auth.expiresAt : null
         });
@@ -712,6 +734,47 @@ function autostartInstalled() {
     try { return fs.existsSync(INIT_FILE); } catch (e) { return false; }
 }
 
+/*
+ * Homebrew Channel ships elevate-service, which makes a service run as root,
+ * and exposes exec publicly. Without root webOS 6+ denies power state and
+ * the foreground app to third-party services.
+ */
+var ELEVATE = '/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service';
+
+function isRoot() {
+    return typeof process.getuid === 'function' && process.getuid() === 0;
+}
+
+// The service runs in a jail that hides /media/developer, so ask the bus.
+var hbchannel = false;
+function canElevate() {
+    return !isRoot() && hbchannel;
+}
+
+setTimeout(function () {
+    service.call('luna://org.webosbrew.hbchannel.service/getConfiguration', {}, function (msg) {
+        var p = msg.payload || {};
+        hbchannel = p.returnValue !== false;
+        if (hbchannel && !isRoot()) broadcastStatus();
+    });
+}, 1500);
+
+register('elevate', function (message) {
+    if (isRoot()) { ok(message, { elevated: true }); return; }
+    service.call('luna://org.webosbrew.hbchannel.service/exec', { command: ELEVATE + ' ' + SERVICE_ID }, function (msg) {
+        var p = msg.payload || {};
+        if (p.returnValue === false) {
+            log.error('elevate failed:', p.errorText || '', p.stderrString || '');
+            fail(message, new Error(p.errorText || p.stderrString || 'elevate-service failed'));
+            return;
+        }
+        log.info('elevated, restarting as root');
+        ok(message, { elevated: true, restarting: true });
+        // The next call starts the service again, now as root.
+        setTimeout(function () { process.exit(0); }, 500);
+    });
+});
+
 register('installAutostart', function (message) {
     var script = '#!/bin/sh\n' +
         '# Home Assistant for webOS: start the background service at boot.\n' +
@@ -736,10 +799,6 @@ register('removeAutostart', function (message) {
     } catch (e) {
         fail(message, e);
     }
-});
-
-process.on('uncaughtException', function (e) {
-    log.error('uncaught:', e && e.stack ? e.stack : e);
 });
 
 log.info('service', VERSION, 'loaded on node', process.version, 'uid', typeof process.getuid === 'function' ? process.getuid() : '?');

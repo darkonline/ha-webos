@@ -9,6 +9,7 @@ var https = require('https');
 var urlMod = require('url');
 var querystring = require('querystring');
 var u = require('./util');
+var mdns = require('./mdns');
 
 /*
  * request(method, url, opts, cb)
@@ -46,6 +47,7 @@ function request(method, url, opts, cb) {
     if (body) headers['Content-Length'] = body.length;
     if (opts.token) headers['Authorization'] = 'Bearer ' + opts.token;
 
+    headers['Host'] = p.host;
     var reqOpts = {
         hostname: p.hostname,
         port: p.port || (secure ? 443 : 80),
@@ -59,6 +61,13 @@ function request(method, url, opts, cb) {
         reqOpts.servername = p.hostname;
     }
 
+    mdns.resolveHost(p.hostname, function (err, address) {
+        if (err) { finish(err); return; }
+        reqOpts.hostname = address;
+        send(reqOpts);
+    });
+
+    function send(reqOpts) {
     var req;
     try {
         req = mod.request(reqOpts, function (res) {
@@ -88,6 +97,7 @@ function request(method, url, opts, cb) {
     req.on('error', function (err) { finish(err); });
     if (body) req.write(body);
     req.end();
+    }
 }
 
 function describeError(err, status, body) {

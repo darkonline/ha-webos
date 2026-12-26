@@ -15,6 +15,7 @@ var urlMod = require('url');
 var crypto = require('crypto');
 var util = require('util');
 var u = require('./util');
+var mdns = require('./mdns');
 
 var GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -59,6 +60,16 @@ WebSocketClient.prototype._connect = function () {
         reqOpts.servername = p.hostname;
     }
 
+    mdns.resolveHost(p.hostname, function (err, address) {
+        if (err) { self._fail(err); return; }
+        if (self.readyState === 3) return;
+        reqOpts.hostname = address;
+        self._open(mod, reqOpts, key);
+    });
+};
+
+WebSocketClient.prototype._open = function (mod, reqOpts, key) {
+    var self = this;
     var req;
     try {
         req = mod.request(reqOpts);

@@ -147,8 +147,24 @@
                 showServiceError(err);
                 return;
             }
-            svc('status', { subscribe: true }, onStatus);
-            svc('notifications', { subscribe: true }, function (e, n) {
+            subscribeService();
+        });
+    }
+
+    /*
+     * The service can restart (idle exit, crash, elevation to root): its
+     * subscriptions then end with an error. Subscribe again instead of
+     * leaving the UI frozen on the last state.
+     */
+    var resubTimer = null;
+    function resubscribeSoon() {
+        if (resubTimer) return;
+        resubTimer = setTimeout(function () { resubTimer = null; subscribeService(); }, 3000);
+    }
+
+    function subscribeService() {
+        svc('status', { subscribe: true }, onStatus);
+        svc('notifications', { subscribe: true }, function (e, n) {
                 if (e || !n) return;
                 var before = App.unread;
                 App.notifications = n.notifications || [];
@@ -158,7 +174,6 @@
                 if (App.unread > before && App.view && App.view.name !== 'notifications' && App.started) {
                     // The service shows a system toast too; keep the badge fresh only.
                 }
-            });
         });
     }
 
@@ -178,6 +193,7 @@
     function onStatus(err, p) {
         if (err) {
             if (!App.status) showServiceError(err);
+            else resubscribeSoon();
             return;
         }
         var wasConfigured = App.status && App.status.configured;
@@ -226,7 +242,7 @@
         h.start(function (force, cb) {
             svc('getAccessToken', { force: force }, function (err, p) {
                 if (err) { cb(err); return; }
-                cb(null, { server: p.server, accessToken: p.accessToken });
+                cb(null, { server: p.connectUrl || p.server, accessToken: p.accessToken });
             });
         });
     }
@@ -472,13 +488,15 @@
         html += row(t('tv_notify_service'), '<code>' + esc(s.notifyService || '') + '</code>');
         html += row(t('tv_model'), esc((info.model || '—') + (info.firmware ? ' · ' + info.firmware : '')));
         html += row(t('tv_webos'), esc(info.osVersion || '—'));
-        html += row(t('tv_elevated'), esc(s.elevated ? t('yes') : t('no')));
+        html += row(t('tv_elevated'), esc(s.elevated ? t('yes') : t('no')) + (!s.elevated && s.canElevate ? ' <span class="muted">(' + esc(t('tv_elevate_hint')) + ')</span>' : ''));
         html += row(t('tv_autostart'), esc(s.autostartInstalled ? t('yes') : t('no')));
         html += row(t('tv_storage'), esc((s.storage && s.storage.dir) || '—') + (s.storage && !s.storage.persistent ? ' <span class="warn-text">(' + esc(t('tv_not_persistent')) + ')</span>' : ''));
         html += '<div class="row-buttons">' +
             '<button class="btn focusable" data-action="svc" data-method="reconnect">' + icon('refresh') + esc(t('tv_reconnect')) + '</button>' +
             '<button class="btn focusable" data-action="svc" data-method="reregister">' + icon('check') + esc(t('tv_reregister')) + '</button>' +
             '<button class="btn focusable" data-action="test-notification">' + icon('bell') + esc(t('notif_test')) + '</button>' +
+            (!s.elevated && s.canElevate ?
+                '<button class="btn primary focusable" data-action="elevate">' + icon('star') + esc(t('tv_elevate')) + '</button>' : '') +
             (s.autostartInstalled ?
                 '<button class="btn focusable" data-action="svc" data-method="removeAutostart">' + icon('power') + esc(t('tv_autostart_remove')) + '</button>' :
                 '<button class="btn focusable" data-action="svc" data-method="installAutostart">' + icon('power') + esc(t('tv_autostart_install')) + '</button>') +
@@ -497,7 +515,9 @@
             else if (v === 'unavailable' || v === 'unknown') v = t(v);
             else if (I18n.has('st_' + v)) v = t('st_' + v);
             var src = sources[srcFor[se.unique_id]];
-            var note = src === 'denied' ? ' <span class="warn-text">(' + esc(t('tv_source_denied')) + ')</span>' : (src === 'error' ? ' <span class="warn-text">(' + esc(t('tv_source_error')) + ')</span>' : '');
+            var note = src === 'denied' ? ' <span class="warn-text">(' + esc(t('tv_source_denied')) + ')</span>' :
+                (src === 'unsupported' ? ' <span class="muted">(' + esc(t('tv_source_unsupported')) + ')</span>' :
+                (src === 'error' ? ' <span class="warn-text">(' + esc(t('tv_source_error')) + ')</span>' : ''));
             html += row(I18n.has('sensor_' + se.unique_id) ? t('sensor_' + se.unique_id) : se.name, esc(v) + note, 'sensor-row');
         }
         html += '<div class="row-buttons"><button class="btn focusable" data-action="svc" data-method="updateSensors">' + icon('refresh') + esc(t('tv_update_sensors')) + '</button></div>';
@@ -995,7 +1015,7 @@
     /* ---------------------------------------------------------- web UI -- */
 
     function openWeb() {
-        var server = App.status && App.status.server;
+        var server = App.status && (App.status.connectUrl || App.status.server);
         if (!server) return;
         var mode = (App.config.ui && App.config.ui.webMode) || 'browser';
         if (!Luna.isWebOS()) { global.open(server, '_blank'); return; }
@@ -1048,6 +1068,16 @@
                 el.classList.remove('busy');
                 toast(err ? err.message : '✓ ' + el.textContent);
                 if (m === 'reconnect' && App.hass) App.hass.reconnect();
+            });
+        },
+        elevate: function (el) {
+            el.classList.add('busy');
+            toast(t('tv_elevating'));
+            svc('elevate', {}, function (err) {
+                el.classList.remove('busy');
+                // On success the service restarts as root; the status
+                // subscription reconnects by itself.
+                toast(err ? err.message : t('tv_elevated_ok'));
             });
         },
         'load-log': function () { loadLog(); },

@@ -67,6 +67,30 @@ function normalizeServer(input) {
     return s.toLowerCase();
 }
 
+/*
+ * Addresses to try for what the user typed. With an explicit scheme that is
+ * the only one. Without it a public domain (ha.example.com) most likely sits
+ * behind HTTPS on 443, a LAN name or IP on plain http :8123.
+ */
+function serverCandidates(input) {
+    var s = trimSlash(input);
+    if (!s) return [];
+    if (/^https?:\/\//i.test(s)) return [normalizeServer(s)];
+    var host = /^([^\/?#]+)/.exec(s)[1].toLowerCase();
+    var bare = host.replace(/:\d+$/, '');
+    var hasPort = host !== bare;
+    var lan = /^(\d+\.){3}\d+$/.test(bare) || /\.(local|lan|home|internal)$/.test(bare) || bare.indexOf('.') < 0;
+    var list = [];
+    if (hasPort) {
+        list.push('http://' + host, 'https://' + host);
+    } else if (lan) {
+        list.push('http://' + host + ':8123', 'https://' + host + ':8123', 'https://' + host);
+    } else {
+        list.push('https://' + host, 'http://' + host + ':8123', 'http://' + host);
+    }
+    return list;
+}
+
 function originOf(url) {
     var m = /^(https?:\/\/[^\/?#]+)/i.exec(url || '');
     return m ? m[1] : '';
@@ -138,6 +162,7 @@ module.exports = {
     uuid: uuid,
     startsWith: startsWith,
     normalizeServer: normalizeServer,
+    serverCandidates: serverCandidates,
     originOf: originOf,
     slugify: slugify,
     shallowEqual: shallowEqual,

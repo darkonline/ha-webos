@@ -101,6 +101,9 @@
 
     function haHttp(method, url, opts, cb) {
         var path = url.replace(/^https?:\/\/[^\/]+/, '');
+        if (!/^http:\/\/ha\.test:8123\//.test(url)) {
+            return setTimeout(function () { cb(new Error('connect ECONNREFUSED ' + url)); }, 5);
+        }
         HA.requests.push({ method: method, path: path, opts: opts });
         function reply(status, body) { setTimeout(function () { cb(null, status, body); }, 5); }
         if (path === '/auth/providers') return reply(200, { providers: [{ name: 'Home Assistant Local', id: null, type: 'homeassistant' }], preselect_remember_me: true });
@@ -222,6 +225,11 @@
     function Subscription(uri) { EventEmitter.call(this); this.uri = uri; }
     inherits(Subscription, EventEmitter);
     Subscription.prototype.cancel = function () {
+        if (this.closedByBus) {
+            // webOS 6 aborts the whole node process here (ObjectWrap::Unref assertion).
+            LUNA.fatal = 'cancel() on a subscription the bus already closed: ' + this.uri;
+            throw new Error(LUNA.fatal);
+        }
         var l = LUNA.subs[this.uri] || [];
         var i = l.indexOf(this);
         if (i >= 0) l.splice(i, 1);
@@ -237,7 +245,7 @@
         'luna://com.webos.applicationManager/getForegroundAppInfo': { returnValue: true, appId: 'netflix', windowType: '_WEBOS_WINDOW_TYPE_CARD' },
         'luna://com.webos.service.audio/master/getVolume': { returnValue: true, volumeStatus: { volume: 11, muteStatus: false, soundOutput: 'tv_speaker' } },
         'luna://com.webos.media/getForegroundAppInfo': { returnValue: true, foregroundAppInfo: [{ appId: 'netflix', playState: 'playing', type: 'media' }] },
-        'luna://com.webos.service.tv.channel/getCurrentChannel': { returnValue: false, errorCode: -1, errorText: 'Permission denied' },
+        'luna://com.webos.service.tv.channel/getCurrentChannel': { returnValue: false, errorCode: -1, errorText: 'Service does not exist: com.webos.service.tv.channel.' },
         'luna://com.webos.settingsservice/getSystemSettings': { returnValue: true, settings: { pictureMode: 'cinema' } }
     };
 
@@ -263,7 +271,10 @@
         var sub = new Subscription(uri);
         (LUNA.subs[uri] = LUNA.subs[uri] || []).push(sub);
         var first = INITIAL[uri] || { returnValue: false, errorCode: -1, errorText: 'Unknown method' };
-        setTimeout(function () { sub.emit('response', { payload: first }); }, 3);
+        setTimeout(function () {
+            if (first.returnValue === false) sub.closedByBus = true;
+            sub.emit('response', { payload: first });
+        }, 3);
         return sub;
     };
 
@@ -292,6 +303,8 @@
         crypto: cryptoShim,
         fs: fsShim,
         path: pathShim,
+        dgram: {},
+        net: { isIP: function (h) { return /^(\d+\.){3}\d+$/.test(h) ? 4 : 0; } },
         'webos-service': WebosService
     };
     var overrides = {
@@ -322,7 +335,7 @@
         };
     }
 
-    var FILES = ['service/service.js', 'service/package.json', 'service/lib/util.js', 'service/lib/store.js',
+    var FILES = ['service/service.js', 'service/package.json', 'service/lib/util.js', 'service/lib/store.js', 'service/lib/mdns.js',
         'service/lib/hass.js', 'service/lib/mobileapp.js', 'service/lib/tv.js', 'service/lib/notifications.js'];
 
     function load() {
@@ -345,6 +358,7 @@
         log('info', 'loaded ' + Object.keys(sources).length + ' files');
         try {
             req('/')('./service/service.js');
+            window.requireService = function (p) { return req('/')('.' + p); };
         } catch (e) {
             ok(false, 'service.js loads', e.stack);
             return;
@@ -358,6 +372,14 @@
         var d = await lunaCall('discover', { server: 'ha.test' });
         ok(d.returnValue && d.server === 'http://ha.test:8123', 'discover normalises the server address', d.server);
         ok(d.providers && d.providers[0].type === 'homeassistant', 'discover lists providers');
+        var d2 = await lunaCall('discover', { server: 'HA.test:8123/lovelace/0' });
+        ok(d2.returnValue && d2.server === 'http://ha.test:8123', 'discover keeps an explicit port and drops the path', d2.server);
+        var d3 = await lunaCall('discover', { server: 'https://ha.test' });
+        ok(d3.returnValue === false, 'discover does not change an explicit scheme');
+        var U = window.requireService('/service/lib/util.js');
+        ok(U.serverCandidates('ha.example.ru')[0] === 'https://ha.example.ru', 'a public domain tries https first', U.serverCandidates('ha.example.ru').join(' '));
+        ok(U.serverCandidates('192.168.1.5')[0] === 'http://192.168.1.5:8123', 'a LAN address tries http :8123 first');
+        ok(U.serverCandidates('homeassistant.local')[0] === 'http://homeassistant.local:8123', '.local tries http :8123 first');
 
         var ls = await lunaCall('loginStart', { server: d.server, provider: d.providers[0] });
         ok(ls.returnValue && ls.step.type === 'form' && ls.step.fields.length === 2, 'login flow starts with a form');
@@ -496,6 +518,7 @@
         st = await lunaCall('status', {});
         ok(gt.returnValue && st.connection === 'ready' && st.authType === 'token', 'long-lived token works', st.connection + ' ' + st.lastError);
 
+        ok(!LUNA.fatal, 'never cancels a subscription the bus already closed', LUNA.fatal);
         var lines = (await lunaCall('getLog', {})).lines;
         var errors = lines.filter(function (l) { return l.level === 'error'; });
         ok(errors.length === 0, 'no errors in the service log', errors.map(function (e) { return e.msg; }).join(' | '));

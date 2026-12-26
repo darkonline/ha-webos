@@ -110,8 +110,12 @@ TvWatcher.prototype._watch = function (name, candidates, onPayload) {
             var p = msg && msg.payload ? msg.payload : {};
             if (dead) return;
             if (p.returnValue === false) {
+                // The bus has already closed this call. Do NOT cancel() it:
+                // webos-service then unrefs the handle twice and node aborts
+                // (ObjectWrap::Unref assertion) — seen on webOS 6.
                 dead = true;
-                try { sub.cancel(); } catch (e) { /* ignore */ }
+                var i = self._subs.indexOf(sub);
+                if (i >= 0) self._subs.splice(i, 1);
                 failed(new Error(p.errorText || ('error ' + p.errorCode)), p);
                 return;
             }
@@ -133,18 +137,21 @@ TvWatcher.prototype._watch = function (name, candidates, onPayload) {
     }
 
     function failed(err, p) {
-        var denied = p && (p.errorCode === -1 || /denied|permission|not allowed|unknown method|service does not exist/i.test(p.errorText || ''));
+        var text = (p && p.errorText) || '';
+        var missing = /service does not exist|unknown method|no such method/i.test(text);
+        var denied = !missing && p && (p.errorCode === -1 || /denied|permission|not allowed/i.test(text));
         if (idx < candidates.length - 1) {
             idx++;
-            start();
+            setTimeout(start, 0);
             return;
         }
-        self.state.sources[name] = denied ? 'denied' : 'error';
+        self.state.sources[name] = missing ? 'unsupported' : (denied ? 'denied' : 'error');
         log.warn(name, 'unavailable:', err.message);
         self.emit('change', name);
         idx = 0;
         attempt++;
-        if (self._stopped) return;
+        // This TV model does not have the service at all: do not retry.
+        if (self._stopped || missing) return;
         // Retry rarely: a denied call will not start working by itself, but
         // the service may get elevated, or a service may come up later.
         setTimeout(start, Math.min(600000, 30000 * attempt));

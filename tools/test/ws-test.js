@@ -153,7 +153,7 @@
     function load(f) { return fetch('/' + f + '?' + Date.now()).then(function (r) { return r.text(); }).then(function (t) { sources[f] = t; }); }
     var cache = {};
     function requireFrom(name) {
-        var builtin = { events: { EventEmitter: EE }, util: { inherits: inherits }, crypto: cryptoShim, http: httpShim, https: httpShim, url: { parse: function (u) { var x = new URL(u); return { protocol: x.protocol, hostname: x.hostname, port: x.port, host: x.host, path: x.pathname + x.search }; } } };
+        var builtin = { events: { EventEmitter: EE }, util: { inherits: inherits }, dgram: {}, net: { isIP: function (h) { return /^(\d+\.){3}\d+$/.test(h) ? 4 : 0; } }, crypto: cryptoShim, http: httpShim, https: httpShim, url: { parse: function (u) { var x = new URL(u); return { protocol: x.protocol, hostname: x.hostname, port: x.port, host: x.host, path: x.pathname + x.search }; } } };
         if (builtin[name]) return builtin[name];
         var f = 'service/lib/' + name.replace('./', '') + '.js';
         if (cache[f]) return cache[f].exports;
@@ -175,7 +175,7 @@
     }
 
     async function run() {
-        await Promise.all(['service/lib/util.js', 'service/lib/ws.js'].map(load));
+        await Promise.all(['service/lib/util.js', 'service/lib/ws.js', 'service/lib/mdns.js'].map(load));
 
         SERVER.head = serverFrame(1, '{"type":"auth_required"}');
         var c = connect();
