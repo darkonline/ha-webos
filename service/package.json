@@ -1,0 +1,8 @@
+{
+  "name": "com.hawebos.app.service",
+  "version": "1.0.0",
+  "description": "Home Assistant for webOS background service",
+  "main": "service.js",
+  "license": "GPL-3.0-or-later",
+  "private": true
+}

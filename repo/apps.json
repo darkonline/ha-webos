@@ -1,0 +1,40 @@
+{
+  "paging": {
+    "page": 1,
+    "count": 1,
+    "maxPage": 1,
+    "itemsTotal": 1,
+    "prevUrl": null,
+    "nextUrl": null
+  },
+  "packages": [
+    {
+      "id": "com.hawebos.app",
+      "title": "Home Assistant for webOS",
+      "iconUri": "https://raw.githubusercontent.com/darkonline/ha-webos/main/assets/icon-256.png",
+      "manifestUrl": "https://github.com/darkonline/ha-webos/releases/download/v1.0.0/com.hawebos.app.manifest.json",
+      "manifest": {
+        "id": "com.hawebos.app",
+        "version": "1.0.0",
+        "type": "web",
+        "title": "Home Assistant for webOS",
+        "appDescription": "Home Assistant client with TV state sensors and notifications",
+        "iconUri": "https://raw.githubusercontent.com/darkonline/ha-webos/main/assets/icon-256.png",
+        "sourceUrl": "https://github.com/darkonline/ha-webos",
+        "rootRequired": false,
+        "ipkUrl": "https://github.com/darkonline/ha-webos/releases/download/v1.0.0/com.hawebos.app_1.0.0_all.ipk",
+        "ipkHash": {
+          "sha256": "540cd253037c366a4ca5ce20ea96a5d6d6cf9cf6a91b6d8b446ce254a17c4337"
+        },
+        "ipkSize": 73442
+      },
+      "pool": "main",
+      "category": "utility",
+      "requirements": {
+        "webosRelease": ">=3.0"
+      },
+      "shortDescription": "Home Assistant client: dashboard, TV state sensors and notifications",
+      "fullDescriptionUrl": "https://raw.githubusercontent.com/darkonline/ha-webos/main/repo/description.html"
+    }
+  ]
+}

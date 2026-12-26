@@ -1,0 +1,10 @@
+{
+  "id": "com.hawebos.app.service",
+  "description": "Home Assistant for webOS background service",
+  "services": [
+    {
+      "name": "com.hawebos.app.service",
+      "description": "Home Assistant connection, TV state sensors and notifications"
+    }
+  ]
+}

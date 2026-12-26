@@ -1,0 +1,17 @@
+{
+  "id": "com.hawebos.app",
+  "version": "1.0.0",
+  "vendor": "Home Assistant for webOS contributors",
+  "type": "web",
+  "main": "index.html",
+  "title": "Home Assistant for webOS",
+  "appDescription": "Home Assistant client with TV state sensors and notifications",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgColor": "#101418",
+  "iconColor": "#18bcf2",
+  "resolution": "1920x1080",
+  "handlesRelaunch": true,
+  "disableBackHistoryAPI": true,
+  "transparent": false
+}
