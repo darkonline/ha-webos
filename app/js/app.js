@@ -208,14 +208,33 @@
         if (!App.started || !wasConfigured) {
             startHass();
             App.started = true;
-            var start = (App.config.ui && App.config.ui.startView) || 'favorites';
             var lp = launchParams();
-            if (lp && lp.view === 'notifications') go('notifications', null, true);
-            else go('section', start, true);
+            var back = takeReturnView();
+            App.pendingStart = true;
+            if (lp && lp.view === 'notifications') { App.pendingStart = false; go('notifications', null, true); }
+            else if (back) { App.pendingStart = false; App.view = back; renderView(); }
+            else go('dash', '', true);
         }
         renderHeader();
         renderSidebarBadge();
         if (App.view && App.view.name === 'tv') renderView(true);
+    }
+
+    /* The view to come back to after the web UI (see openWeb). */
+    function takeReturnView() {
+        try {
+            var r = JSON.parse(global.localStorage.getItem('hawebos-return') || 'null');
+            global.localStorage.removeItem('hawebos-return');
+            if (r && r.view && Date.now() - r.at < 6 * 3600000) return r.view;
+        } catch (e) { /* ignore */ }
+        return null;
+    }
+
+    function startDashboard() {
+        var ui = App.config.ui || {};
+        var last = ui.startView === 'last' && ui.lastDashboard;
+        if (last && Lovelace.hasDashboard(String(last).split('|')[0])) return last;
+        return Lovelace.defaultDashboard() || '';
     }
 
     function launchParams() {
@@ -235,6 +254,17 @@
         App.hass = h;
         h.on('status', function () { renderHeader(); });
         h.on('ready', function () {
+            Lovelace.reset();
+            Lovelace.load(function () {
+                var first = App.pendingStart;
+                App.pendingStart = false;
+                renderSidebar();
+                if (App.view && App.view.name === 'dash' && !App.view.param) App.view.param = startDashboard();
+                // On start, focus the dashboard rather than whatever the
+                // sidebar had while it was loading (see renderView).
+                if (first) App.focusContent = true;
+                if (App.view && (App.view.name === 'dash' || App.view.name === 'section')) renderView(true);
+            });
             renderSidebar();
             if (App.view && App.view.name === 'section') renderView(true);
         });
@@ -302,7 +332,8 @@
     }
 
     function onEntityState(id, s) {
-        var tiles = document.querySelectorAll('[data-entity="' + id + '"]');
+        if (App.view && App.view.name === 'dash') Lovelace.onState(id);
+        var tiles = document.querySelectorAll('.tile[data-entity="' + id + '"]');
         for (var i = 0; i < tiles.length; i++) updateTile(tiles[i], id, s);
         if (App.dialog && App.dialog.type === 'entity' && App.dialog.entityId === id) renderDialog();
     }
@@ -313,7 +344,7 @@
         $('root').innerHTML =
             '<aside id="sidebar"><div class="brand">' + icon('home') + '<span>Home Assistant</span></div>' +
             '<nav id="nav-items" class="scroll"></nav></aside>' +
-            '<main id="main"><header id="header"></header><section id="content" class="scroll"></section>' +
+            '<main id="main"><header id="header"></header><nav id="tabs"></nav><section id="content" class="scroll"></section>' +
             '<footer id="hint"></footer></main>';
         renderSidebar();
         renderHeader();
@@ -325,26 +356,41 @@
             (param !== null ? ' data-param="' + esc(param) + '"' : '') + '>' + icon(ic) + '<span class="label">' + esc(label) + '</span>' + (extra || '') + '</div>';
     }
 
+    function dashItem(d) {
+        var active = App.view && App.view.name === 'dash' && String(App.view.param || '').split('|')[0] === d.urlPath;
+        return '<div class="nav-item focusable' + (active ? ' active' : '') + '" tabindex="-1" data-action="go" data-view="dash" data-param="' + esc(d.urlPath) + '">' +
+            Mdi.svg(d.icon, '', 'grid') + '<span class="label">' + esc(d.title) + '</span></div>';
+    }
+
     function renderSidebar() {
         var nav = $('nav-items');
         if (!nav) return;
-        var html = navItem('section', 'favorites', 'star', t('nav_favorites'));
-        var areas = sortedAreas();
-        for (var i = 0; i < areas.length; i++) html += navItem('section', areas[i].area_id, areas[i].area_id === '_none' ? 'grid' : 'home', areas[i].name);
-        html += navItem('section', 'all', 'grid', t('nav_all'));
+        var html = '';
+        var dashboards = Lovelace.dashboards();
+        if (dashboards && dashboards.length) {
+            for (var d = 0; d < dashboards.length; d++) html += dashItem(dashboards[d]);
+        } else if (dashboards) {
+            // No dashboards at all (very old HA): rooms built from areas.
+            html += navItem('section', 'favorites', 'star', t('nav_favorites'));
+            var areas = sortedAreas();
+            for (var i = 0; i < areas.length; i++) html += navItem('section', areas[i].area_id, areas[i].area_id === '_none' ? 'grid' : 'home', areas[i].name);
+            html += navItem('section', 'all', 'grid', t('nav_all'));
+        } else {
+            html += '<div class="nav-loading"><div class="spinner small"></div></div>';
+        }
         html += '<div class="nav-sep"></div>';
         html += navItem('notifications', null, 'bell', t('nav_notifications'), '<span id="badge" class="badge"></span>');
         html += navItem('tv', null, 'tv', t('nav_tv'));
         html += navItem('settings', null, 'gear', t('nav_settings'));
         html += '<div class="nav-item focusable" tabindex="-1" data-action="open-web">' + icon('globe') + '<span class="label">' + esc(t('nav_web')) + '</span></div>';
         var cur = Nav.current();
-        var curKey = cur && cur.parentNode === nav ? (cur.getAttribute('data-view') + '|' + cur.getAttribute('data-param')) : null;
+        var curKey = cur && cur.parentNode === nav ? (cur.getAttribute('data-view') + '|' + cur.getAttribute('data-param') + '|' + cur.getAttribute('data-action')) : null;
         nav.innerHTML = html;
         renderSidebarBadge();
         if (curKey) {
             var items = nav.querySelectorAll('.nav-item');
             for (var j = 0; j < items.length; j++) {
-                if ((items[j].getAttribute('data-view') + '|' + items[j].getAttribute('data-param')) === curKey) { Nav.focus(items[j], true); break; }
+                if ((items[j].getAttribute('data-view') + '|' + items[j].getAttribute('data-param') + '|' + items[j].getAttribute('data-action')) === curKey) { Nav.focus(items[j], true); break; }
             }
         }
     }
@@ -366,6 +412,7 @@
             var a = App.hass && App.hass.areas[v.param];
             return a ? a.name : '';
         }
+        if (v.name === 'dash') return Lovelace.title(v.param);
         if (v.name === 'notifications') return t('notif_title');
         if (v.name === 'tv') return t('tv_title');
         if (v.name === 'settings') return t('set_title');
@@ -391,7 +438,7 @@
         hd.innerHTML = '<h1>' + esc(viewTitle()) + '</h1><div class="header-right">' + connectionPill() +
             '<span class="clock">' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + '</span></div>';
         var hint = $('hint');
-        if (hint) hint.textContent = App.view && App.view.name === 'section' ? t('keys_hint') : '';
+        if (hint) hint.textContent = App.view && App.view.name === 'dash' ? t('keys_hint_dash') : (App.view && App.view.name === 'section' ? t('keys_hint') : '');
     }
 
     function tileHtml(id) {
@@ -558,8 +605,8 @@
         html += choiceRow('notificationStyle', t('set_notif_style'), c.notificationStyle || 'toast', [['toast', t('set_style_toast')], ['alert', t('set_style_alert')]]);
         html += toggleRow('insecure', t('set_insecure'), !!(s.insecure || c.insecure));
         html += choiceRow('language', t('set_language'), c.language || 'auto', [['auto', t('set_lang_auto')], ['ru', 'Русский'], ['en', 'English']]);
-        html += choiceRow('ui.startView', t('set_start_view'), ui.startView || 'favorites', [['favorites', t('nav_favorites')], ['all', t('nav_all')]]);
-        html += choiceRow('ui.webMode', t('set_web_mode'), ui.webMode || 'browser', [['browser', t('set_web_browser')], ['inapp', t('set_web_inapp')]]);
+        html += choiceRow('ui.startView', t('set_start_view'), ui.startView === 'last' ? 'last' : 'ha', [['ha', t('set_start_ha')], ['last', t('set_start_last')]]);
+        html += choiceRow('ui.webMode', t('set_web_mode'), ui.webMode === 'browser' ? 'browser' : 'app', [['app', t('set_web_app')], ['browser', t('set_web_browser')]]);
         html += '</div></div>';
         return html;
     }
@@ -695,7 +742,19 @@
             setTimeout(function () { svc('markRead', {}); }, 3000);
         }
         if (name === 'log') loadLog();
+        if (name === 'dash' && param) rememberDashboard(param);
         renderView();
+    }
+
+    function rememberDashboard(param) {
+        var ui = App.config.ui || {};
+        if (ui.lastDashboard === param) return;
+        var copy = {};
+        for (var k in ui) if (Object.prototype.hasOwnProperty.call(ui, k)) copy[k] = ui[k];
+        copy.lastDashboard = param;
+        App.config.ui = copy;
+        clearTimeout(rememberDashboard.timer);
+        rememberDashboard.timer = setTimeout(function () { svc('setConfig', { config: { ui: App.config.ui } }); }, 3000);
     }
 
     function back() {
@@ -710,9 +769,9 @@
             renderView();
             return true;
         }
-        var start = (App.config && App.config.ui && App.config.ui.startView) || 'favorites';
-        if (App.view && !(App.view.name === 'section' && App.view.param === start)) {
-            App.view = { name: 'section', param: start };
+        var start = startDashboard();
+        if (App.view && !(App.view.name === 'dash' && String(App.view.param || '').split('|')[0] === String(start).split('|')[0])) {
+            App.view = { name: 'dash', param: start };
             renderView();
             return true;
         }
@@ -734,7 +793,9 @@
         var cur = Nav.current();
         if (keepFocus && cur && content.contains(cur)) focusKey = keyOf(cur);
         var html = '';
-        if (v.name === 'section') html = renderSection(v.param);
+        if (v.name !== 'dash') Lovelace.teardown();
+        if (v.name === 'dash') html = renderDash(v.param);
+        else if (v.name === 'section') html = renderSection(v.param);
         else if (v.name === 'notifications') html = renderNotifications();
         else if (v.name === 'tv') html = renderTv();
         else if (v.name === 'settings') html = renderSettings();
@@ -742,13 +803,26 @@
         var scroll = keepFocus ? content.scrollTop : 0;
         content.innerHTML = html;
         content.scrollTop = scroll;
+        var tabs = $('tabs');
+        if (tabs) {
+            tabs.innerHTML = v.name === 'dash' ? Lovelace.renderTabs(v.param) : '';
+            tabs.className = tabs.innerHTML ? 'show' : '';
+        }
+        var bg = v.name === 'dash' ? Lovelace.background() : '';
+        content.style.backgroundImage = bg ? 'linear-gradient(rgba(14,18,22,0.82), rgba(14,18,22,0.82)), url("' + bg.replace(/"/g, '%22') + '")' : '';
+        if (v.name === 'dash') Lovelace.mount();
         renderHeader();
         // Highlight the active sidebar entry.
         var items = document.querySelectorAll('#nav-items .nav-item');
         for (var i = 0; i < items.length; i++) {
             var it = items[i];
-            var active = it.getAttribute('data-view') === v.name && (it.getAttribute('data-param') === null || it.getAttribute('data-param') === v.param);
+            var ip = it.getAttribute('data-param');
+            var active = it.getAttribute('data-view') === v.name && (ip === null || ip === v.param || (v.name === 'dash' && ip === String(v.param || '').split('|')[0]));
             if (active) it.classList.add('active'); else it.classList.remove('active');
+        }
+        if (App.focusContent && !App.dialog) {
+            var fc = content.querySelector('.focusable');
+            if (fc) { App.focusContent = false; Nav.focus(fc); return; }
         }
         if (focusKey) {
             var el = findByKey(content, focusKey);
@@ -765,9 +839,19 @@
         }
     }
 
+    function renderDash(param) {
+        var h = App.hass;
+        if (!h || !Lovelace.isLoaded() || !param) {
+            if (h && h.status === 'ready' && !Lovelace.isLoaded()) Lovelace.load(function () { renderSidebar(); if (App.view && App.view.name === 'dash') { if (!App.view.param) App.view.param = startDashboard(); renderView(true); } });
+            return '<div class="empty"><div class="spinner"></div><p>' + esc(t('connecting')) + '</p>' + (h && h.error ? '<p class="muted">' + esc(h.error) + '</p>' : '') + '</div>';
+        }
+        return Lovelace.render(param);
+    }
+
     function keyOf(el) {
         return [el.getAttribute('data-action'), el.getAttribute('data-entity'), el.getAttribute('data-id'), el.getAttribute('data-key'),
-            el.getAttribute('data-value'), el.getAttribute('data-method'), el.getAttribute('data-act'), el.getAttribute('data-svc')].join('|');
+            el.getAttribute('data-value'), el.getAttribute('data-method'), el.getAttribute('data-act'), el.getAttribute('data-svc'),
+            el.getAttribute('data-card'), el.getAttribute('data-lv'), el.getAttribute('data-param')].join('|');
     }
 
     function findByKey(container, key) {
@@ -894,8 +978,8 @@
             var s = App.hass.states[id];
             if (!s) { closeDialog(); return; }
             var fav = (App.config.favorites || []).indexOf(id) >= 0;
-            html += '<div class="dialog card"><div class="dialog-head"><div class="tile-icon big' + (isOn(id, s) ? ' on' : '') + '">' + icon(Icons.forEntity(id, s)) + '</div>' +
-                '<div><h2>' + esc(nameOf(id)) + '</h2><div class="dialog-state">' + esc(stateText(id, s)) + '</div></div></div>';
+            html += '<div class="dialog card"><div class="dialog-head"><div class="tile-icon big' + (isOn(id, s) ? ' on' : '') + '">' + Lovelace.icon(id, s) + '</div>' +
+                '<div><h2>' + esc(nameOf(id)) + '</h2><div class="dialog-state">' + esc(Lovelace.stateText(id, s)) + '</div></div></div>';
             html += entityControls(id, s);
             var attrs = s.attributes || {};
             var keys = Object.keys(attrs).filter(function (k) { return !HIDDEN_ATTRS[k] && attrs[k] !== null && typeof attrs[k] !== 'object'; }).slice(0, 8);
@@ -905,8 +989,7 @@
                 for (var i = 0; i < keys.length; i++) html += row(keys[i].replace(/_/g, ' '), esc(attrs[keys[i]]));
                 html += '</div>';
             }
-            html += '<div class="row-buttons"><button class="btn focusable" data-action="fav" data-entity-id="' + esc(id) + '">' + icon('star') + esc(fav ? t('fav_remove') : t('fav_add')) + '</button>' +
-                '<button class="btn ghost focusable" data-action="close-dialog">' + esc(t('close')) + '</button></div></div>';
+            html += '<div class="row-buttons"><button class="btn ghost focusable" data-action="close-dialog">' + esc(t('close')) + '</button></div></div>';
         } else if (d.type === 'confirm') {
             html += '<div class="dialog card small"><h2>' + esc(d.text) + '</h2><div class="row-buttons">' +
                 '<button class="btn danger focusable" data-action="confirm-yes" data-autofocus>' + esc(t('yes')) + '</button>' +
@@ -1014,18 +1097,42 @@
 
     /* ---------------------------------------------------------- web UI -- */
 
-    function openWeb() {
-        var server = App.status && (App.status.connectUrl || App.status.server);
+    function serverUrl() {
+        return App.status && (App.status.connectUrl || App.status.server) || '';
+    }
+
+    /*
+     * The real Home Assistant frontend. "app" mode loads it in this app's own
+     * window: webOSUserScripts/userScript.js then hands it our token through
+     * HA's external auth (as the Android companion app does), so there is no
+     * second login, and Back returns here. "browser" uses the TV browser.
+     */
+    function openWeb(path) {
+        var server = serverUrl();
         if (!server) return;
-        var mode = (App.config.ui && App.config.ui.webMode) || 'browser';
-        if (!Luna.isWebOS()) { global.open(server, '_blank'); return; }
-        if (mode === 'inapp') {
-            openDialog({ type: 'web', url: server });
+        var url = server + (path || '');
+        var mode = (App.config.ui && App.config.ui.webMode) || 'app';
+        if (!Luna.isWebOS() || Luna.isDemo()) { global.open(url, '_blank'); return; }
+        if (mode !== 'browser') {
+            svc('getAccessToken', {}, function (err, p) {
+                if (err) { toast(t('err_generic') + ': ' + err.message); return; }
+                try { global.localStorage.setItem('hawebos-return', JSON.stringify({ view: App.view, at: Date.now() })); } catch (e) { /* ignore */ }
+                var auth = encodeURIComponent(JSON.stringify({ t: p.accessToken, e: p.expiresIn || 1800 }));
+                toast(t('web_opening'));
+                global.location.href = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'external_auth=1#hawebos=' + auth;
+            });
             return;
         }
-        Luna.call('luna://com.webos.applicationManager/launch', { id: 'com.webos.app.browser', params: { target: server } }, function (err) {
-            if (err) openDialog({ type: 'web', url: server });
+        Luna.call('luna://com.webos.applicationManager/launch', { id: 'com.webos.app.browser', params: { target: url } }, function (err) {
+            if (err) toast(t('err_generic') + ': ' + err.message);
         });
+    }
+
+    function openUrl(url) {
+        if (!url) return;
+        if (url.charAt(0) === '/') { openWeb(url); return; }
+        if (!Luna.isWebOS() || Luna.isDemo()) { global.open(url, '_blank'); return; }
+        Luna.call('luna://com.webos.applicationManager/launch', { id: 'com.webos.app.browser', params: { target: url } }, function () {});
     }
 
     function loadLog() {
@@ -1040,7 +1147,11 @@
     var actions = {
         reload: function () { global.location.reload(); },
         go: function (el) { go(el.getAttribute('data-view'), el.getAttribute('data-param')); },
-        'open-web': function () { openWeb(); },
+        'open-web': function () { openWeb(App.view && App.view.name === 'dash' ? Lovelace.webPath() : ''); },
+        lv: function (el) { Lovelace.activate(el); },
+        'lv-tab': function (el) { go('dash', el.getAttribute('data-param'), true); },
+        'lv-back': function () { back(); },
+        'lv-web': function () { openWeb(Lovelace.webPath()); },
         tile: function (el) { primaryAction(el.getAttribute('data-entity')); },
         ent: function (el) {
             if (!App.dialog) return;
@@ -1215,6 +1326,7 @@
             return true;
         }
         if (color === 'green') { go('notifications'); return true; }
+        if (color === 'yellow' && App.view && App.view.name === 'dash') { openWeb(Lovelace.webPath()); return true; }
         if (!entity) return false;
         if (color === 'yellow') { toggleFavorite(entity); return true; }
         if (color === 'blue') { openDialog({ type: 'entity', entityId: entity }); return true; }
@@ -1232,6 +1344,22 @@
 
     function init() {
         scale();
+        Lovelace.init({
+            app: App, esc: esc, t: t, stateText: stateText, isOn: isOn, nameOf: nameOf, toast: toast,
+            entityList: entityList, sortedAreas: sortedAreas, serverUrl: serverUrl,
+            result: actionResult,
+            refresh: function () { if (App.view && App.view.name === 'dash') renderView(true); },
+            go: function (name, param) { go(name, param); },
+            openEntity: function (id) { openDialog({ type: 'entity', entityId: id }); },
+            openWeb: openWeb,
+            openUrl: openUrl,
+            confirm: function (text, fn) { openDialog({ type: 'confirm', text: text, onYes: fn }); },
+            flash: function (el) {
+                if (!el) return;
+                el.classList.add('flash');
+                setTimeout(function () { el.classList.remove('flash'); }, 600);
+            }
+        });
         global.addEventListener('resize', scale);
         Nav.init();
         Nav.onBack(back);
@@ -1251,7 +1379,7 @@
 
     global.Ui = {
         toast: toast,
-        keyAction: function () { return false; },
+        keyAction: function (el, fn) { return Lovelace.keyAction(el, fn); },
         _app: App
     };
 

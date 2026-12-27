@@ -54,6 +54,8 @@
         snow: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/>',
         flame: '<path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-2 2-3 4-3 6-1-1-2-2-2-4-2 2-5 5-5 8a7 7 0 0 0 7 7z"/>',
         trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/>',
+        dots: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+        back: '<path d="M19 12H5M11 5l-7 7 7 7"/>',
         log: '<path d="M6 3h9l4 4v14H6zM9 10h7M9 14h7M9 18h4"/>'
     };
 

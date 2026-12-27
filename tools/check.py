@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DIRS = ["app/js", "service", "service/lib"]
+DIRS = ["app/js", "app/webOSUserScripts", "service", "service/lib"]
 
 ES6 = [
     (r"=>", "arrow function"),

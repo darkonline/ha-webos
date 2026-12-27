@@ -19,6 +19,8 @@ var hass = require('./lib/hass');
 var MobileApp = require('./lib/mobileapp');
 var TvWatcher = require('./lib/tv');
 var Notifications = require('./lib/notifications');
+var IconStore = require('./lib/icons').IconStore;
+var httpc = require('./lib/http');
 
 var log = u.logger('service');
 var pkg = require('./package.json');
@@ -633,7 +635,34 @@ register('getAccessToken', function (message, p) {
             // the address mDNS found.
             connectUrl: localAddressUrl(store.get('server')),
             accessToken: token,
-            expiresAt: auth.type === 'oauth' ? auth.expiresAt : null
+            expiresAt: auth.type === 'oauth' ? auth.expiresAt : null,
+            // For the HA frontend's external auth (web UI mode).
+            expiresIn: auth.type === 'oauth' ? Math.max(60, Math.round((auth.expiresAt - Date.now()) / 1000)) : 86400
+        });
+    });
+});
+
+/* MDI icon paths by name, from the HA server (see lib/icons.js). */
+var icons = new IconStore(httpc, function () { return localAddressUrl(store.get('server')); }, function () { return !!store.get('insecure'); });
+
+register('icons', function (message, p) {
+    var names = (p.names || []).filter(function (n) { return typeof n === 'string' && /^[a-z0-9-]+$/.test(n); }).slice(0, 500);
+    if (!names.length) { ok(message, { icons: {} }); return; }
+    icons.get(names, function (err, map) {
+        if (err) { fail(message, err); return; }
+        ok(message, { icons: map });
+    });
+});
+
+/* GET a Home Assistant REST endpoint for the UI (no CORS from file://). */
+register('haGet', function (message, p) {
+    var path = String(p.path || '');
+    if (!isConfigured() || !/^\/api\//.test(path) || /\.\.|\\|%2e|%2f|%5c/i.test(path)) { fail(message, new Error('Bad path')); return; }
+    tokens.get(false, function (err, token) {
+        if (err) { fail(message, err); return; }
+        httpc.request('GET', localAddressUrl(store.get('server')) + path, { insecure: !!store.get('insecure'), token: token }, function (e2, status, body) {
+            if (e2) { fail(message, e2); return; }
+            ok(message, { status: status, body: body });
         });
     });
 });
@@ -755,23 +784,47 @@ setTimeout(function () {
     service.call('luna://org.webosbrew.hbchannel.service/getConfiguration', {}, function (msg) {
         var p = msg.payload || {};
         hbchannel = p.returnValue !== false;
-        if (hbchannel && !isRoot()) broadcastStatus();
+        if (!hbchannel || isRoot()) return;
+        broadcastStatus();
+        // An update of the app drops the root rights; take them back if the
+        // user granted them once (at most every 10 minutes, so a failing
+        // elevate-service cannot loop).
+        var last = store.get('elevateTriedAt') || 0;
+        var fresh = store.get('elevateTriedVersion') !== VERSION;
+        if (store.get('wantRoot') && (fresh || Date.now() - last > 600000)) {
+            store.set('elevateTriedAt', Date.now());
+            store.set('elevateTriedVersion', VERSION);
+            store.saveNow();
+            log.info('root was granted before: elevating again');
+            elevate(function (err) { if (err) log.error('auto elevate failed:', err.message); });
+        }
     });
 }, 1500);
 
-register('elevate', function (message) {
-    if (isRoot()) { ok(message, { elevated: true }); return; }
-    service.call('luna://org.webosbrew.hbchannel.service/exec', { command: ELEVATE + ' ' + SERVICE_ID }, function (msg) {
+/* Runs Homebrew Channel's elevate-service for us, then restarts as root. */
+function elevate(cb) {
+    // Started again by luna once we exit, also when no UI is open.
+    var restart = '(sleep 3; luna-send -n 1 luna://' + SERVICE_ID + '/autostart \'{"source":"elevate"}\') >/dev/null 2>&1 &';
+    service.call('luna://org.webosbrew.hbchannel.service/exec', { command: ELEVATE + ' ' + SERVICE_ID + ' && ' + restart }, function (msg) {
         var p = msg.payload || {};
         if (p.returnValue === false) {
             log.error('elevate failed:', p.errorText || '', p.stderrString || '');
-            fail(message, new Error(p.errorText || p.stderrString || 'elevate-service failed'));
+            cb(new Error(p.errorText || p.stderrString || 'elevate-service failed'));
             return;
         }
         log.info('elevated, restarting as root');
-        ok(message, { elevated: true, restarting: true });
-        // The next call starts the service again, now as root.
+        store.saveNow();
+        cb(null);
         setTimeout(function () { process.exit(0); }, 500);
+    });
+}
+
+register('elevate', function (message) {
+    if (isRoot()) { ok(message, { elevated: true }); return; }
+    store.set('wantRoot', true);
+    elevate(function (err) {
+        if (err) { fail(message, err); return; }
+        ok(message, { elevated: true, restarting: true });
     });
 });
 

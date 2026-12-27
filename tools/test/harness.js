@@ -146,6 +146,12 @@
             }
             return reply(200, {});
         }
+        if (path === '/static/mdi/iconMetadata.json') { HA.mdiMeta = (HA.mdiMeta || 0) + 1; return reply(200, { version: '7.4.47', parts: [{ file: 'a1' }, { start: 'home', file: 'b2' }] }); }
+        if (path === '/static/mdi/a1.json') return reply(200, { 'account': 'M1 1', 'bed': 'M2 2' });
+        if (path === '/static/mdi/b2.json') return reply(200, { 'home': 'M3 3', 'lightbulb': 'M4 4' });
+        if (path.split('?')[0] === '/api/calendars/calendar.home' && method === 'GET') {
+            return reply(opts.token === HA.accessToken ? 200 : 401, [{ summary: 'Ёлка', start: { date: '2026-12-31' } }]);
+        }
         reply(404, { message: 'Not found ' + path });
     }
 
@@ -336,7 +342,8 @@
     }
 
     var FILES = ['service/service.js', 'service/package.json', 'service/lib/util.js', 'service/lib/store.js', 'service/lib/mdns.js',
-        'service/lib/hass.js', 'service/lib/mobileapp.js', 'service/lib/tv.js', 'service/lib/notifications.js'];
+        'service/lib/hass.js', 'service/lib/mobileapp.js', 'service/lib/tv.js', 'service/lib/notifications.js',
+        'service/lib/icons.js'];
 
     function load() {
         return Promise.all(FILES.map(function (f) {
@@ -490,6 +497,19 @@
         // Token for the UI, settings, rename
         var tk = await lunaCall('getAccessToken', {});
         ok(tk.returnValue && tk.accessToken === HA.accessToken && tk.server === 'http://ha.test:8123', 'UI gets a valid access token');
+        ok(tk.expiresIn >= 60, 'token comes with expires_in for the web UI', String(tk.expiresIn));
+
+        // MDI icons and REST reads for the dashboards
+        var ic = await lunaCall('icons', { names: ['home', 'bed', 'nope', '../etc', 'lightbulb'] });
+        ok(ic.returnValue && ic.icons.home === 'M3 3' && ic.icons.bed === 'M2 2' && ic.icons.lightbulb === 'M4 4', 'icons are looked up in the right chunk', JSON.stringify(ic.icons));
+        ok(ic.icons.nope === null && !('../etc' in ic.icons), 'unknown names are null, bad names dropped');
+        await lunaCall('icons', { names: ['account'] });
+        ok(HA.mdiMeta === 1, 'icon metadata is cached', String(HA.mdiMeta));
+        var cal = await lunaCall('haGet', { path: '/api/calendars/calendar.home?start=a&end=b' });
+        ok(cal.returnValue && cal.status === 200 && cal.body[0].summary === 'Ёлка', 'haGet reads the REST API with the token', JSON.stringify(cal));
+        var bad = await lunaCall('haGet', { path: '/auth/token' });
+        var bad2 = await lunaCall('haGet', { path: '/api/../auth/token' });
+        ok(bad.returnValue === false && bad2.returnValue === false, 'haGet refuses paths outside /api/');
         await lunaCall('setConfig', { config: { deviceName: 'Living room TV' } });
         await wait(300);
         var ur = webhooksOfType('update_registration');

@@ -31,6 +31,7 @@
         this._ws = null;
         this._id = 1;
         this._pending = {};
+        this._subs = {};       // message id -> event handler
         this._retry = 0;
         this._timer = null;
         this._getToken = null;
@@ -122,6 +123,7 @@
                 self._ws = null;
                 var pending = self._pending;
                 self._pending = {};
+                self._subs = {};
                 for (var id in pending) {
                     if (Object.prototype.hasOwnProperty.call(pending, id)) pending[id](new Error('Connection lost'));
                 }
@@ -148,6 +150,10 @@
             }
         } else if (msg.type === 'event' && msg.event) {
             var ev = msg.event;
+            if (this._subs[msg.id]) {
+                try { this._subs[msg.id](ev); } catch (e) { if (global.console) console.error(e); }
+                return;
+            }
             if (ev.event_type === 'state_changed' && ev.data) {
                 var id = ev.data.entity_id;
                 if (ev.data.new_state) this.states[id] = ev.data.new_state;
@@ -166,6 +172,37 @@
         msg.id = id;
         if (cb) this._pending[id] = cb;
         this._ws.send(JSON.stringify(msg));
+    };
+
+    /*
+     * subscribe(msg, onEvent, cb) -> { unsubscribe() }. Subscriptions end
+     * with the connection; callers set them up again on 'ready'.
+     */
+    HassClient.prototype.subscribe = function (msg, onEvent, cb) {
+        var self = this;
+        var id = null;
+        var dead = false;
+        if (!this._ws || this._ws.readyState !== 1) {
+            if (cb) setTimeout(function () { cb(new Error('Not connected')); }, 0);
+            return { unsubscribe: function () {} };
+        }
+        id = this._id;
+        this._subs[id] = onEvent;
+        this.send(msg, function (err, res) {
+            if (err) delete self._subs[id];
+            if (cb) cb(err, res);
+            if (!err && dead) self.send({ type: 'unsubscribe_events', subscription: id });
+        });
+        return {
+            unsubscribe: function () {
+                if (dead) return;
+                dead = true;
+                if (self._subs[id]) {
+                    delete self._subs[id];
+                    self.send({ type: 'unsubscribe_events', subscription: id });
+                }
+            }
+        };
     };
 
     HassClient.prototype._onAuthenticated = function () {
@@ -211,7 +248,11 @@
                         device_id: e.di || null,
                         hidden: !!e.hb,
                         category: e.ec !== undefined && e.ec !== null ? e.ec : null,
-                        name: e.en || null
+                        name: e.en || null,
+                        icon: e.ic || null,
+                        platform: e.pl || null,
+                        translationKey: e.tk || null,
+                        precision: e.dp !== undefined ? e.dp : null
                     };
                 }
                 done();
@@ -228,7 +269,11 @@
                             device_id: x.device_id || null,
                             hidden: !!(x.hidden_by || x.disabled_by),
                             category: x.entity_category || null,
-                            name: x.name || null
+                            name: x.name || null,
+                            icon: x.icon || null,
+                            platform: x.platform || null,
+                            translationKey: x.translation_key || null,
+                            precision: null
                         };
                     }
                 }
@@ -302,7 +347,10 @@
             [st('script.good_night', 'off', { friendly_name: 'Спокойной ночи' }), null],
             [st('sensor.outdoor_temperature', '-7.5', { friendly_name: 'На улице', unit_of_measurement: '°C', device_class: 'temperature' }), null],
             [st('person.me', 'home', { friendly_name: 'Я' }), null],
-            [st('alarm_control_panel.home', 'disarmed', { friendly_name: 'Сигнализация' }), null]
+            [st('alarm_control_panel.home', 'disarmed', { friendly_name: 'Сигнализация' }), null],
+            [st('weather.home', 'partlycloudy', { friendly_name: 'Дом', temperature: -6, temperature_unit: '°C', humidity: 82, wind_speed: 4, wind_speed_unit: 'м/с', supported_features: 1 }), null],
+            [st('todo.shopping', '2', { friendly_name: 'Покупки' }), null],
+            [st('sensor.power_usage', '742', { friendly_name: 'Потребление', unit_of_measurement: 'Вт', device_class: 'power' }), null]
         ];
         this.states = {};
         this.entities = {};
@@ -323,6 +371,140 @@
     };
     DemoHass.prototype.stop = function () {};
     DemoHass.prototype.reconnect = function () {};
+
+    var DEMO_DASHBOARDS = {
+        home: { views: [
+            { title: 'Главная', path: 'main', type: 'sections', max_columns: 3, sections: [
+                { type: 'grid', cards: [
+                    { type: 'heading', heading: 'Гостиная', icon: 'mdi:sofa' },
+                    { type: 'tile', entity: 'light.living_room', name: 'Люстра', features: [{ type: 'light-brightness' }] },
+                    { type: 'tile', entity: 'light.tv_backlight', name: 'Подсветка ТВ' },
+                    { type: 'tile', entity: 'climate.living_room', name: 'Кондиционер' },
+                    { type: 'tile', entity: 'cover.living_room_curtains', name: 'Шторы' },
+                    { type: 'button', name: 'Кино', icon: 'mdi:movie-open', tap_action: { action: 'perform-action', perform_action: 'scene.turn_on', target: { entity_id: 'scene.movie_night' } } },
+                    { type: 'button', name: 'Спокойной ночи', icon: 'mdi:weather-night', tap_action: { action: 'perform-action', perform_action: 'script.turn_on', target: { entity_id: 'script.good_night' } } },
+                    { type: 'button', entity: 'switch.coffee_machine', name: 'Кофе', show_state: true }
+                ] },
+                { type: 'grid', cards: [
+                    { type: 'heading', heading: 'Климат', icon: 'mdi:thermometer' },
+                    { type: 'gauge', entity: 'sensor.living_room_humidity', name: 'Влажность', needle: true, severity: { green: 30, yellow: 60, red: 75 } },
+                    { type: 'gauge', entity: 'sensor.power_usage', name: 'Мощность', min: 0, max: 3000 },
+                    { type: 'markdown', content: 'На улице **{{ states(\'sensor.outdoor_temperature\') }} °C**, дома {{ states(\'sensor.living_room_temperature\') }} °C.\n\n<ha-icon icon="mdi:information"></ha-icon> Это шаблон, который считает Home Assistant.' },
+                    { type: 'history-graph', title: 'Температура', hours_to_show: 24, entities: ['sensor.outdoor_temperature', 'sensor.living_room_temperature'] }
+                ] },
+                { type: 'grid', cards: [
+                    { type: 'heading', heading: 'Сейчас', heading_style: 'subtitle' },
+                    { type: 'weather-forecast', entity: 'weather.home', show_forecast: true },
+                    { type: 'conditional', conditions: [{ condition: 'state', entity: 'lock.front_door', state: 'unlocked' }], card: { type: 'markdown', content: '<ha-alert alert-type="warning">Входная дверь открыта</ha-alert>' } },
+                    { type: 'entities', title: 'Прихожая', entities: ['lock.front_door', 'binary_sensor.front_door', 'vacuum.robot', { type: 'divider' }, 'input_boolean.night_mode'] },
+                    { type: 'todo-list', entity: 'todo.shopping' }
+                ] }
+            ] },
+            { title: 'Медиа', path: 'media', icon: 'mdi:play-box-multiple', type: 'sections', sections: [
+                { type: 'grid', cards: [
+                    { type: 'media-control', entity: 'media_player.living_room_speaker' },
+                    { type: 'tile', entity: 'media_player.living_room_speaker', features: [{ type: 'media-player-volume-slider' }] },
+                    { type: 'custom:mini-graph-card', entities: ['sensor.outdoor_temperature'] }
+                ] }
+            ] }
+        ] },
+        'dashboard-energy': { views: [
+            { title: 'Энергия', type: 'masonry', cards: [
+                { type: 'statistics-graph', title: 'Потребление за неделю', entities: ['sensor.power_usage'], days_to_show: 7, period: 'day', stat_types: ['mean'], chart_type: 'bar' },
+                { type: 'sensor', entity: 'sensor.power_usage', graph: 'line' },
+                { type: 'logbook', entities: ['switch.coffee_machine', 'lock.front_door'] }
+            ] }
+        ] }
+    };
+
+    function demoHistory(id, start, end) {
+        var s = this.states[id];
+        var base = parseFloat(s && s.state);
+        var out = [];
+        for (var tm = start; tm < end; tm += 1800000) {
+            var v = isNaN(base) ? (Math.random() > 0.5 ? 'on' : 'off') : (base + Math.sin(tm / 7200000) * 2 + Math.random()).toFixed(1);
+            out.push({ s: String(v), lu: tm / 1000 });
+        }
+        return out;
+    }
+
+    DemoHass.prototype.send = function (msg, cb) {
+        var self = this;
+        var r;
+        cb = cb || function () {};
+        switch (msg.type) {
+        case 'get_panels':
+            r = {
+                home: { component_name: 'lovelace', title: 'Дом', icon: 'mdi:home', url_path: 'home' },
+                'dashboard-energy': { component_name: 'lovelace', title: 'Энергия', icon: 'mdi:flash', url_path: 'dashboard-energy' },
+                lovelace: { component_name: 'lovelace', title: null, icon: null, url_path: 'lovelace' }
+            };
+            break;
+        case 'lovelace/dashboards/list': r = []; break;
+        case 'frontend/get_user_data': r = { value: msg.key === 'sidebar' ? { panelOrder: ['home', 'dashboard-energy'], hiddenPanels: [] } : null }; break;
+        case 'frontend/get_system_data': r = { value: { default_panel: 'home' } }; break;
+        case 'auth/current_user': r = { id: 'demo', name: 'Демо', is_admin: true }; break;
+        case 'frontend/get_icons': r = { resources: {} }; break;
+        case 'frontend/get_translations': r = { resources: {} }; break;
+        case 'lovelace/config':
+            if (!msg.url_path) { setTimeout(function () { cb(new Error('No config found.')); }, 50); return; }
+            r = DEMO_DASHBOARDS[msg.url_path];
+            if (!r) { setTimeout(function () { cb(new Error('Unknown dashboard')); }, 50); return; }
+            break;
+        case 'history/history_during_period':
+            r = {};
+            var a = new Date(msg.start_time).getTime(), b = new Date(msg.end_time).getTime();
+            for (var i = 0; i < msg.entity_ids.length; i++) r[msg.entity_ids[i]] = demoHistory.call(this, msg.entity_ids[i], a, b);
+            break;
+        case 'recorder/statistics_during_period':
+            r = {};
+            var t0 = new Date(msg.start_time).getTime();
+            for (var j = 0; j < msg.statistic_ids.length; j++) {
+                var rows = [];
+                for (var d = 0; d < 7; d++) rows.push({ start: t0 + d * 86400000, end: t0 + (d + 1) * 86400000, mean: 500 + Math.random() * 400 });
+                r[msg.statistic_ids[j]] = rows;
+            }
+            break;
+        case 'logbook/get_events':
+            var now = Date.now() / 1000;
+            r = [{ when: now - 7200, entity_id: 'lock.front_door', state: 'unlocked' }, { when: now - 7000, entity_id: 'lock.front_door', state: 'locked' },
+                { when: now - 3600, entity_id: 'switch.coffee_machine', state: 'on' }, { when: now - 3000, entity_id: 'switch.coffee_machine', state: 'off' }];
+            break;
+        case 'todo/item/list': r = { items: this._todo() }; break;
+        case 'call_service':
+            this.callService(msg.domain, msg.service, msg.service_data, msg.target && msg.target.entity_id, cb);
+            return;
+        default: r = null;
+        }
+        setTimeout(function () { cb(null, r); }, 60);
+        void self;
+    };
+
+    DemoHass.prototype._todo = function () {
+        if (!this.todoItems) this.todoItems = [{ uid: '1', summary: 'Молоко', status: 'needs_action' }, { uid: '2', summary: 'Хлеб', status: 'needs_action' }, { uid: '3', summary: 'Кофе', status: 'completed' }];
+        return this.todoItems;
+    };
+
+    DemoHass.prototype.subscribe = function (msg, onEvent, cb) {
+        var self = this;
+        var dead = false;
+        setTimeout(function () {
+            if (cb) cb(null);
+            if (dead) return;
+            if (msg.type === 'render_template') {
+                var out = String(msg.template).replace(/\{\{\s*states\('([^']+)'\)\s*\}\}/g, function (all, id) { return self.states[id] ? self.states[id].state : '?'; });
+                onEvent({ result: out });
+            } else if (msg.type === 'weather/subscribe_forecast') {
+                var fc = [], d0 = new Date(); d0.setHours(12, 0, 0, 0);
+                var conds = ['partlycloudy', 'snowy', 'cloudy', 'sunny', 'snowy-rainy', 'cloudy', 'sunny'];
+                for (var i = 0; i < 7; i++) fc.push({ datetime: new Date(d0.getTime() + i * 86400000).toISOString(), condition: conds[i], temperature: -4 - i, templow: -10 - i });
+                onEvent({ type: 'daily', forecast: fc });
+            } else if (msg.type === 'todo/item/subscribe') {
+                onEvent({ items: self._todo() });
+            }
+        }, 80);
+        return { unsubscribe: function () { dead = true; } };
+    };
 
     DemoHass.prototype.callService = function (domain, service, data, entityId, cb) {
         var self = this;
@@ -354,6 +536,10 @@
             if (service === 'toggle') s.state = s.state === 'off' ? 'playing' : 'off';
         }
         if (domain === 'vacuum') s.state = service === 'start' ? 'cleaning' : 'returning';
+        if (domain === 'todo' && service === 'update_item') {
+            var items = this._todo();
+            for (var ti = 0; ti < items.length; ti++) if (items[ti].uid === data.item) items[ti].status = data.status;
+        }
         if (domain === 'scene' || domain === 'script') {
             if (global.Ui) global.Ui.toast((a.friendly_name || entityId) + ' ✓');
         }
