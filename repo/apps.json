@@ -33,7 +33,7 @@
       "requirements": {
         "webosRelease": ">=3.0"
       },
-      "shortDescription": "Home Assistant client: dashboard, TV state sensors and notifications",
+      "shortDescription": "Home Assistant client: your dashboards, TV state sensors and notifications",
       "fullDescriptionUrl": "https://raw.githubusercontent.com/darkonline/ha-webos/main/repo/description.html"
     }
   ]

@@ -2,110 +2,112 @@
 
 # Home Assistant for webOS
 
-Неофициальный клиент [Home Assistant](https://www.home-assistant.io/) для телевизоров LG на webOS.
+**English** | [Русский](README.ru.md)
 
-- **Ваши дашборды из Home Assistant**, в том же порядке, что в боковой панели веб-версии, с видами в виде вкладок. Карточки рисуются по вашей конфигурации и управляются стрелками и OK (указка Magic Remote тоже работает). Правки в веб-версии подхватываются сразу.
-- **Настоящий веб-интерфейс HA** открывается в окне приложения без повторного входа: приложение передаёт HA свой токен, как официальные мобильные приложения.
-- **Телевизор становится устройством в Home Assistant**, как телефон с официальным Companion App (интеграция `mobile_app`). Его сенсоры: питание, приложение на экране, громкость, звук выключен, вывод звука, воспроизведение, ТВ-канал, режим изображения.
-- **Уведомления в фоне**: `notify.mobile_app_<имя_тв>` доставляется по локальному WebSocket (облако не нужно). Поддерживаются кнопки-действия и команды управления ТВ.
-- **Root не нужен.** С root (Homebrew Channel) доступно больше: автозапуск при включении ТВ, системные окна с кнопками и все источники состояния.
+An unofficial [Home Assistant](https://www.home-assistant.io/) client for LG webOS TVs.
 
-Идея взята у [Butler](https://github.com/cassidyjames/butler) (Cassidy James Blaede), компаньона Home Assistant для GNOME. Лицензия та же, GPL-3.0.
+- **Your own Home Assistant dashboards**, in the same order as the sidebar of the web UI, with views as tabs. Cards are drawn from your configuration and driven with the arrow keys and OK (the Magic Remote pointer works too). Changes made in the web UI show up right away.
+- **The real HA web UI** opens inside the app with no second sign-in: the app hands HA its token, the way the official mobile apps do.
+- **The TV becomes a device in Home Assistant**, like a phone running the official Companion App (the `mobile_app` integration). Its sensors: power, foreground app, volume, mute, sound output, playback, TV channel, picture mode.
+- **Background notifications**: `notify.mobile_app_<tv_name>` is delivered over the local WebSocket (no cloud needed). Action buttons and TV commands are supported.
+- **No root needed.** With root (Homebrew Channel) you get more: autostart when the TV powers on, system dialogs with buttons, and every state source.
 
-| Дашборд | Устройство | Этот ТВ в HA |
+Inspired by [Butler](https://github.com/cassidyjames/butler) by Cassidy James Blaede, a Home Assistant companion for GNOME. Same license, GPL-3.0.
+
+| Dashboard | Device | This TV in HA |
 |---|---|---|
 | ![](assets/screenshots/dashboard.jpg) | ![](assets/screenshots/dialog.jpg) | ![](assets/screenshots/tv.jpg) |
 
-> **Статус: ранняя версия.** Проверено на LG webOS 6.5 и Home Assistant 2026.11, логика покрыта автотестами (см. [Тесты](#тесты)). Если что-то не работает, откройте issue и приложите «Журнал сервиса» (экран «Этот телевизор»).
+> **Status: early release.** Tested on LG webOS 6.5 with Home Assistant 2026.11; the logic is covered by automated tests (see [Tests](#tests)). If something does not work, open an issue and attach the **Service log** (on the **This TV** screen).
 
-## Установка
+## Installation
 
-### Через Homebrew Channel (рекомендуется)
+### From Homebrew Channel (recommended)
 
-1. На ТВ откройте **Homebrew Channel → Settings → Extra repositories** и добавьте:
+1. On the TV open **Homebrew Channel → Settings → Extra repositories** and add:
    ```
    https://darkonline.github.io/ha-webos/apps.json
    ```
-   Запасной адрес, если GitHub Pages недоступен: `https://raw.githubusercontent.com/darkonline/ha-webos/main/repo/apps.json`.
-2. Вернитесь в список приложений и установите **Home Assistant for webOS**. Обновления будут приходить оттуда же.
+   Fallback address if GitHub Pages is down: `https://raw.githubusercontent.com/darkonline/ha-webos/main/repo/apps.json`.
+2. Go back to the app list and install **Home Assistant for webOS**. Updates arrive the same way.
 
-### Вручную
+### Manually
 
-Скачайте `com.hawebos.app_<версия>_all.ipk` со страницы [Releases](https://github.com/darkonline/ha-webos/releases) и установите любым способом:
+Download `com.hawebos.app_<version>_all.ipk` from [Releases](https://github.com/darkonline/ha-webos/releases) and install it any way you like:
 
 ```bash
 ares-install --device tv com.hawebos.app_1.1.0_all.ipk
 ```
 
-Также подойдёт [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop). С root можно поставить прямо на ТВ по SSH:
+[webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) works too. With root you can install it on the TV itself over SSH:
 
 ```bash
 luna-send-pub -i 'luna://com.webos.appInstallService/dev/install' '{"id":"com.ares.defaultName","ipkUrl":"/tmp/com.hawebos.app_1.1.0_all.ipk","subscribe":true}'
 ```
 
-## Первый запуск
+## First run
 
-1. Введите адрес сервера, например `http://192.168.1.10:8123`, `homeassistant.local` или `ha.example.com`. Если схема не указана, приложение само пробует варианты: для доменов сначала `https://`, для адресов в локальной сети — `http://…:8123`. Имена `.local` разрешаются через mDNS (системный резолвер webOS их не знает).
-2. Выберите способ входа:
-   - **Логин и пароль** Home Assistant (поддерживается 2FA). Приложение получает refresh-токен и само его обновляет.
-   - **Trusted networks**, если настроены: вход выбором пользователя, без пароля.
-   - **Долгоживущий токен**: создайте его в профиле HA (*Безопасность → Долгоживущие токены доступа*). Длинный токен удобно вставить с телефона через LG ThinQ.
-3. Телевизор сам зарегистрируется в HA. Появится устройство с сенсорами и сервис `notify.mobile_app_<имя>`. Точное имя сервиса показано на экране **«Этот телевизор»**.
+1. Enter the server address, for example `http://192.168.1.10:8123`, `homeassistant.local` or `ha.example.com`. Without a scheme the app tries the options itself: `https://` first for domain names, `http://…:8123` for local addresses. `.local` names are resolved over mDNS (the webOS system resolver does not know them).
+2. Choose how to sign in:
+   - **Home Assistant username and password** (2FA is supported). The app gets a refresh token and renews it by itself.
+   - **Trusted networks**, if configured: pick a user, no password.
+   - **Long-lived access token**: create one in your HA profile (*Security → Long-lived access tokens*). A long token is easiest to paste from a phone through LG ThinQ.
+3. The TV registers itself in HA. A device with sensors appears, along with a `notify.mobile_app_<name>` action. The exact action name is shown on the **This TV** screen.
 
-## Дашборды
+## Dashboards
 
-В боковой панели показаны дашборды из HA: порядок и скрытые пункты берутся из настроек боковой панели вашего пользователя, первым идёт дашборд по умолчанию. Виды дашборда стоят вкладками над содержимым (стрелка вверх из карточек). Приложение открывается на дашборде по умолчанию; в **Настройках** можно выбрать «последний открытый».
+The sidebar lists your HA dashboards: the order and hidden items come from your user's sidebar settings, and the default dashboard comes first. A dashboard's views are tabs above the content (press Up from the cards). The app opens on the default dashboard; in **Settings** you can choose **Last opened** instead.
 
-Поддерживаются раскладки sections, masonry, panel и sidebar, значки (badges), фон вида и условия видимости. Карточки:
+Supported: the sections, masonry, panel and sidebar layouts, badges, view backgrounds and visibility conditions. Cards:
 
-- `tile` с функциями (переключатель, яркость, цветовая температура, громкость, числовой ввод, целевая температура, шторы, выбор варианта), `button`, `entity`, `heading`, `markdown` (шаблоны считает HA), `entities`, `glance`;
+- `tile` with features (toggle, brightness, color temperature, volume, numeric input, target temperature, covers, select options), `button`, `entity`, `heading`, `markdown` (templates are rendered by HA), `entities`, `glance`;
 - `gauge`, `sensor`, `history-graph`, `statistics-graph`, `logbook`, `distribution`, `clock`;
 - `weather-forecast`, `media-control`, `picture-entity`, `picture`, `todo-list`, `calendar`, `thermostat`, `light`, `alarm-panel`;
 - `grid`, `vertical-stack`, `horizontal-stack`, `conditional`, `entity-filter`, `area`.
 
-Действия по нажатию (`tap_action`) выполняются как в HA: переключение, вызов действия, переход на другой дашборд, ссылка. Сторонние карточки (`custom:…`) показываются списком сущностей, которые в них используются, а остальное открывается кнопкой в веб-интерфейсе. Иконки MDI и названия состояний приходят с вашего сервера HA, на его языке.
+Tap actions (`tap_action`) work as in HA: toggle, perform an action, navigate to another dashboard, open a link. Third-party cards (`custom:…`) are shown as a list of the entities they use; anything else gets a button that opens it in the web UI. MDI icons and state names come from your HA server, in its language.
 
-Имя ТВ в Home Assistant меняется в **Настройках**. Кириллица допустима: HA транслитерирует её так же, как приложение показывает.
+The TV's name in Home Assistant can be changed in **Settings**. Non-Latin names are fine: HA transliterates them the same way the app shows.
 
-## Пульт
+## Remote
 
-| Кнопка | Действие |
+| Button | Action |
 |---|---|
-| Стрелки / указка | Перемещение |
-| OK | Действие карточки из HA (`tap_action`). Если его нет: переключить свет или розетку, запустить сцену или скрипт; для остального открывается карточка устройства |
-| ◀ ▶ на слайдере | Яркость, цветовая температура, громкость |
-| 🟦 Синяя | Открыть карточку устройства |
-| 🟨 Жёлтая | Открыть текущую страницу в веб-интерфейсе HA |
-| 🟥 Красная | Переподключиться и обновить |
-| 🟩 Зелёная | Уведомления |
-| Назад | Закрыть окно, перейти на предыдущий экран, выйти. В веб-интерфейсе: назад по истории, затем возврат в приложение |
+| Arrows / pointer | Move |
+| OK | The card's action from HA (`tap_action`). Without one: toggle a light or switch, run a scene or script; anything else opens the device card |
+| ◀ ▶ on a slider | Brightness, color temperature, volume |
+| 🟦 Blue | Open the device card |
+| 🟨 Yellow | Open the current page in the HA web UI |
+| 🟥 Red | Reconnect and refresh |
+| 🟩 Green | Notifications |
+| Back | Close a dialog, go to the previous screen, exit. In the web UI: back through the history, then return to the app |
 
-## Уведомления
+## Notifications
 
-Пример:
+Example:
 
 ```yaml
 action: notify.mobile_app_lg_webos_tv_oled55c1
 data:
-  title: Стиральная машина
-  message: Стирка завершена
+  title: Washing machine
+  message: The wash is done
 ```
 
-Дополнительные ключи `data`:
+Extra `data` keys:
 
-| Ключ | Что делает |
+| Key | What it does |
 |---|---|
-| `actions` | Кнопки, как в Companion App: `[{action: OPEN, title: Открыть}]`. Нажатие вызывает событие `mobile_app_notification_action` |
-| `style` | `toast` (всплывающее, по умолчанию) или `alert` (окно с кнопками) |
-| `tag` | Новое уведомление с тем же тегом заменяет старое. `message: clear_notification` удаляет его |
-| `always: true` | Показать, даже когда экран выключен. Иначе уведомление ждёт включения экрана |
-| `persistent: true` | Оставить в центре уведомлений webOS |
-| `url` | Открыть ссылку в браузере ТВ по клику |
-| `app_id` | Запустить приложение по клику |
+| `actions` | Buttons, as in the Companion App: `[{action: OPEN, title: Open}]`. Pressing one fires the `mobile_app_notification_action` event |
+| `style` | `toast` (pop-up, the default) or `alert` (dialog with buttons) |
+| `tag` | A new notification with the same tag replaces the old one. `message: clear_notification` removes it |
+| `always: true` | Show it even when the screen is off. Otherwise the notification waits until the screen is on |
+| `persistent: true` | Keep it in the webOS notification center |
+| `url` | Open the link in the TV browser on click |
+| `app_id` | Launch an app on click |
 
-Окно с кнопками (`createAlert`) webOS обычно разрешает только привилегированным сервисам. Без root вместо него показывается всплывающее уведомление, а кнопки доступны в приложении, в разделе «Уведомления».
+webOS usually allows dialogs with buttons (`createAlert`) only for privileged services. Without root a pop-up is shown instead, and the buttons are available in the app under **Notifications**.
 
-Ответ на кнопку:
+Handling a button:
 
 ```yaml
 triggers:
@@ -119,37 +121,37 @@ actions:
       entity_id: lock.front_door
 ```
 
-### Команды телевизору
+### TV commands
 
-Сообщение, начинающееся с `command_`, выполняется как команда и в историю не попадает:
+A message starting with `command_` is run as a command and is not kept in the history:
 
 | `message` | `data` | |
 |---|---|---|
-| `command_launch_app` | `app_id: netflix` (опционально `params`) | Запустить приложение |
-| `command_close_app` | `app_id: ...` | Закрыть приложение |
-| `command_open_url` | `url: https://...` | Открыть в браузере |
-| `command_volume` | `volume: 15` / `step: up` / `mute: true` | Громкость |
-| `command_screen_off`, `command_screen_on` | | Экран (питание остаётся включённым) |
-| `command_power_off` | | Выключить ТВ |
-| `command_toast` | `text: ...` | Просто всплывающее сообщение |
-| `command_open_app` | `view: notifications` | Открыть это приложение |
-| `command_update_sensors` | | Отправить сенсоры сейчас |
+| `command_launch_app` | `app_id: netflix` (optionally `params`) | Launch an app |
+| `command_close_app` | `app_id: ...` | Close an app |
+| `command_open_url` | `url: https://...` | Open in the browser |
+| `command_volume` | `volume: 15` / `step: up` / `mute: true` | Volume |
+| `command_screen_off`, `command_screen_on` | | Screen (the TV stays powered on) |
+| `command_power_off` | | Turn the TV off |
+| `command_toast` | `text: ...` | Just a pop-up message |
+| `command_open_app` | `view: notifications` | Open this app |
+| `command_update_sensors` | | Send the sensors now |
 
-## Сенсоры
+## Sensors
 
-| Сенсор | Значения |
+| Sensor | Values |
 |---|---|
-| Power state | `on`, `screen_off`, `screen_saver`, `turning_off`, `standby` (атрибуты: `raw_state`, `processing`) |
-| Screen (binary) | включён / выключен |
-| Foreground app | название приложения (атрибуты: `app_id`, `is_input`, `is_live_tv`) |
-| Volume | 0–100 (атрибуты: `muted`, `sound_output`) |
+| Power state | `on`, `screen_off`, `screen_saver`, `turning_off`, `standby` (attributes: `raw_state`, `processing`) |
+| Screen (binary) | on / off |
+| Foreground app | app name (attributes: `app_id`, `is_input`, `is_live_tv`) |
+| Volume | 0–100 (attributes: `muted`, `sound_output`) |
 | Muted (binary) | |
 | Sound output | `tv_speaker`, `external_arc`, `bt_soundbar`… |
 | Playback | `playing`, `paused`, `idle`… |
-| TV channel | номер и название канала |
+| TV channel | channel number and name |
 | Picture mode | `cinema`, `vivid`… |
 
-Пример автоматизации: приглушать свет, когда на ТВ что-то играет.
+Example automation: dim the lights when something is playing on the TV.
 
 ```yaml
 triggers:
@@ -168,84 +170,84 @@ actions:
       brightness_pct: 15
 ```
 
-Если webOS не даёт сервису доступ к какому-то источнику (часто так с ТВ-каналом на новых прошивках), сенсор показывает `unavailable`, а в приложении рядом стоит пометка «нет доступа».
+If webOS does not let the service read some source (often the TV channel on newer firmware), the sensor reports `unavailable`, and the app marks it **access denied**.
 
-## Работа в фоне
+## Running in the background
 
-После первого запуска приложения фоновый сервис (`com.hawebos.app.service`) остаётся работать, даже когда приложение закрыто. Пока ТВ включён, он держит соединение с HA, отправляет сенсоры и показывает уведомления. Когда ТВ уходит в дежурный режим, сервис сразу передаёт `standby`, а после включения переподключается и показывает уведомления, накопившиеся за это время.
+After the app's first run the background service (`com.hawebos.app.service`) keeps running even when the app is closed. While the TV is on it keeps the connection to HA, sends the sensors and shows notifications. When the TV goes to standby the service reports `standby` at once; after power-on it reconnects and shows the notifications that arrived in the meantime.
 
-**Автозапуск.** Без root webOS не умеет запускать сторонние сервисы при включении ТВ. Сервис регистрирует периодическую задачу в ActivityManager, которая будит его раз в 15 минут (некоторые прошивки это запрещают). Чтобы всё работало сразу после включения, откройте приложение хотя бы раз или используйте root:
+**Autostart.** Without root webOS cannot start third-party services when the TV powers on. The service registers a periodic ActivityManager job that wakes it every 15 minutes (some firmware forbids this). For everything to work right after power-on, open the app at least once, or use root:
 
-### С root (Homebrew Channel)
+### With root (Homebrew Channel)
 
-1. В приложении: **Этот телевизор → Дать root-права**. Сервис перезапустится с правами root через Homebrew Channel. То же самое по SSH:
+1. In the app: **This TV → Grant root**. The service restarts as root through Homebrew Channel. The same over SSH:
    ```bash
    /media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service com.hawebos.app.service
    ```
-   Это открывает все источники состояния и окна с кнопками. На webOS 6 и новее без root сервису недоступны состояние питания экрана и открытое приложение. Установка новой версии сбрасывает права; если вы их уже выдавали, сервис сам запросит их снова при первом запуске.
-2. В приложении: **Этот телевизор → Включить автозапуск (root)**. Сервис положит скрипт в `/var/lib/webosbrew/init.d/hawebos`, и Homebrew Channel будет запускать его при загрузке.
+   This unlocks every state source and dialogs with buttons. On webOS 6 and later, without root the service cannot see screen power or the open app. Installing a new version drops root; if you granted it before, the service asks for it again on its first start.
+2. In the app: **This TV → Enable autostart (root)**. The service puts a script in `/var/lib/webosbrew/init.d/hawebos`, and Homebrew Channel runs it at boot.
 
-## Веб-интерфейс Home Assistant
+## Home Assistant web UI
 
-Пункт **«Веб-интерфейс HA»** и жёлтая кнопка открывают обычный интерфейс HA в окне приложения. Входить заново не нужно: скрипт `app/webOSUserScripts/userScript.js` реализует для HA протокол external auth (как в приложениях для Android и iOS) и берёт токен у сервиса. Кнопка «Назад» идёт по истории страниц, а с первой страницы возвращает в приложение на тот же экран.
+The **HA web interface** item and the yellow button open the regular HA web UI inside the app window. There is no second sign-in: the script `app/webOSUserScripts/userScript.js` implements HA's external auth protocol (as the Android and iOS apps do) and gets the token from the service. Back goes through the page history, and from the first page returns to the same screen of the app.
 
-В **Настройках** можно выбрать «В браузере ТВ». Тогда откроется системный браузер, и войти в HA придётся там.
+In **Settings** you can choose **In the TV browser**. The system browser then opens instead, and you sign in to HA there.
 
-## Безопасность и данные
+## Security and data
 
-- Токены хранятся только на ТВ, в файле настроек сервиса (путь виден на экране «Этот телевизор»).
-- Приложение обращается только к вашему серверу HA.
-- Для самоподписанных сертификатов есть опция «Не проверять SSL-сертификат». Включайте её только в доверенной сети.
+- Tokens are stored only on the TV, in the service's settings file (its path is shown on the **This TV** screen).
+- The app talks only to your HA server.
+- For self-signed certificates there is a **Do not verify the SSL certificate** option. Turn it on only on a trusted network.
 
-## Сборка
+## Building
 
-Node.js и ares-cli не нужны, хватит Python 3:
+No Node.js or ares-cli needed, Python 3 is enough:
 
 ```bash
-python3 tools/check.py           # синтаксис + проверка, что код ES5 (старые webOS)
+python3 tools/check.py           # syntax + check that the code is ES5 (old webOS)
 python3 tools/build.py           # dist/*.ipk, dist/*.manifest.json, repo/apps.json
-gjs -m tools/render-icons.js     # иконки из assets/icon.svg (если меняли)
+gjs -m tools/render-icons.js     # icons from assets/icon.svg (if you changed it)
 ```
 
-Выпуск версии: поднимите `version` в `app/appinfo.json` и `service/package.json`, затем:
+Releasing: bump `version` in `app/appinfo.json` and `service/package.json`, then:
 
 ```bash
 python3 tools/build.py && gh release create v1.1.0 dist/*1.1.0* dist/*.manifest.json && git commit -am "Release 1.1.0" && git push
 ```
 
-### Тесты
+### Tests
 
 ```bash
 python3 -m http.server 8766
 ```
 
-- <http://localhost:8766/tools/test/> — сервис целиком (вход, регистрация `mobile_app`, сенсоры, push, действия, команды, режим ожидания, повторная регистрация) с имитацией HA и luna-шины;
-- <http://localhost:8766/tools/test/ws.html> — WebSocket-клиент (кадры, маскирование, фрагментация, ping/pong, close);
-- <http://localhost:8766/app/> — интерфейс в демо-режиме (вне webOS включается автоматически).
+- <http://localhost:8766/tools/test/>: the whole service (sign-in, `mobile_app` registration, sensors, push, actions, commands, standby, re-registration) against a fake HA and luna bus;
+- <http://localhost:8766/tools/test/ws.html>: the WebSocket client (frames, masking, fragmentation, ping/pong, close);
+- <http://localhost:8766/app/>: the UI in demo mode (turned on automatically outside webOS).
 
-## Устройство проекта
+## Project layout
 
 ```
-app/                 веб-приложение webOS (ES5, без зависимостей)
-  js/app.js          экраны и действия
-  js/lovelace.js     дашборды HA: загрузка конфигурации, раскладки, карточки
-  js/mdi.js          иконки MDI с сервера HA
-  js/hass.js         WebSocket API Home Assistant + демо-данные
-  webOSUserScripts/  скрипт для веб-интерфейса HA (вход без пароля, кнопка «Назад»)
-  js/nav.js          пространственная навигация пультом
-  js/luna.js         вызовы luna через PalmServiceBridge
-service/             фоновый JS-сервис (Node.js, ES5)
-  service.js         luna-API сервиса, связка модулей
-  lib/hass.js        вход (login flow / токен), WebSocket-соединение
-  lib/mobileapp.js   регистрация mobile_app, сенсоры, webhook
-  lib/tv.js          подписки на состояние ТВ, управление, toast/alert
-  lib/notifications.js  push-уведомления, действия, команды
-  lib/ws.js          WebSocket-клиент без зависимостей
-  lib/icons.js       кэш путей иконок MDI с сервера HA
-repo/apps.json       репозиторий для Homebrew Channel (публикуется на GitHub Pages)
-tools/               сборка IPK, проверки, тесты, tv-eval.py (JS в приложении на ТВ через DevTools)
+app/                 the webOS web app (ES5, no dependencies)
+  js/app.js          screens and actions
+  js/lovelace.js     HA dashboards: config loading, layouts, cards
+  js/mdi.js          MDI icons from the HA server
+  js/hass.js         Home Assistant WebSocket API + demo data
+  js/nav.js          spatial navigation with the remote
+  js/luna.js         luna calls through PalmServiceBridge
+  webOSUserScripts/  script for the HA web UI (no second sign-in, Back key)
+service/             background JS service (Node.js, ES5)
+  service.js         the service's luna API, wiring of the modules
+  lib/hass.js        sign-in (login flow / token), WebSocket connection
+  lib/mobileapp.js   mobile_app registration, sensors, webhook
+  lib/tv.js          TV state subscriptions, control, toast/alert
+  lib/notifications.js  push notifications, actions, commands
+  lib/ws.js          dependency-free WebSocket client
+  lib/icons.js       cache of MDI icon paths from the HA server
+repo/apps.json       Homebrew Channel repository (published on GitHub Pages)
+tools/               IPK build, checks, tests, tv-eval.py (run JS in the app on the TV over DevTools)
 ```
 
-## Лицензия
+## License
 
-GPL-3.0-or-later, см. [LICENSE](LICENSE). Home Assistant — торговая марка Nabu Casa, Inc. Проект не связан с Home Assistant, Nabu Casa и LG Electronics.
+GPL-3.0-or-later, see [LICENSE](LICENSE). Home Assistant is a trademark of Nabu Casa, Inc. This project is not affiliated with Home Assistant, Nabu Casa or LG Electronics.

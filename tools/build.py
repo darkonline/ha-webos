@@ -218,7 +218,7 @@ def main():
             "pool": "main",
             "category": "utility",
             "requirements": {"webosRelease": ">=3.0"},
-            "shortDescription": "Home Assistant client: dashboard, TV state sensors and notifications",
+            "shortDescription": "Home Assistant client: your dashboards, TV state sensors and notifications",
             "fullDescriptionUrl": f"{raw}/repo/description.html",
         }],
     }
